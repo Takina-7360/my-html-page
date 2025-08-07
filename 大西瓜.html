@@ -1,0 +1,627 @@
+<!DOCTYPE html>
+<html>
+<head>
+    <meta charset="UTF-8">
+    <title>微信合成大西瓜</title>
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+    <meta name="apple-mobile-web-app-capable" content="yes">
+    <meta name="screen-orientation" content="portrait">
+    <meta name="x5-orientation" content="portrait">
+    <style>
+        body {
+            margin: 0;
+            padding: 0;
+            background: #f0f0f0;
+            font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
+            overflow: hidden;
+            -webkit-touch-callout: none;
+            -webkit-user-select: none;
+            user-select: none;
+            touch-action: none;
+        }
+        #gameContainer {
+            position: relative;
+            width: 100%;
+            height: 100vh;
+            overflow: hidden;
+        }
+        #gameCanvas {
+            display: block;
+            margin: 0 auto;
+            background: #8bc34a;
+            touch-action: none;
+        }
+        #controls {
+            position: absolute;
+            top: 10px;
+            left: 0;
+            right: 0;
+            text-align: center;
+            z-index: 10;
+        }
+        #customImage {
+            display: none;
+        }
+        button {
+            padding: 8px 15px;
+            margin: 5px;
+            background: rgba(76, 175, 80, 0.8);
+            color: white;
+            border: none;
+            border-radius: 20px;
+            cursor: pointer;
+            font-size: 14px;
+            box-shadow: 0 2px 5px rgba(0,0,0,0.2);
+        }
+        #score {
+            font-size: 20px;
+            font-weight: bold;
+            text-align: center;
+            margin: 10px;
+            color: #fff;
+            text-shadow: 1px 1px 3px rgba(0,0,0,0.5);
+        }
+        #wechatTip {
+            display: none;
+            position: fixed;
+            top: 0;
+            left: 0;
+            right: 0;
+            bottom: 0;
+            background: rgba(0,0,0,0.8);
+            color: white;
+            z-index: 100;
+            flex-direction: column;
+            justify-content: center;
+            align-items: center;
+            text-align: center;
+            padding: 20px;
+        }
+        #wechatTip.show {
+            display: flex;
+        }
+        #wechatTip h3 {
+            font-size: 24px;
+            margin-bottom: 20px;
+        }
+        #wechatTip p {
+            font-size: 16px;
+            margin-bottom: 30px;
+            line-height: 1.5;
+        }
+    </style>
+</head>
+<body>
+    <div id="gameContainer">
+        <div id="score">分数: 0</div>
+        <div id="controls">
+            <button id="restartBtn">重新开始</button>
+            <button id="customBtn">换皮肤</button>
+            <input type="file" id="customImage" accept="image/*">
+        </div>
+        <canvas id="gameCanvas"></canvas>
+        
+        <div id="wechatTip">
+            <h3>温馨提示</h3>
+            <p>微信内游戏体验可能不佳</p>
+            <p>建议点击右上角...选择"在浏览器打开"</p>
+            <p>获得更流畅的游戏体验</p>
+            <button id="continueBtn">继续在微信中玩</button>
+        </div>
+    </div>
+
+    <script>
+        // 检测微信浏览器
+        const isWeChat = /MicroMessenger/i.test(navigator.userAgent);
+        
+        // 游戏常量
+        const CANVAS_WIDTH = 375;
+        const CANVAS_HEIGHT = 600;
+        const GRAVITY = 0.4;
+        const FRICTION = 0.98;
+        const BOUNCE = 0.6;
+        
+        // 游戏变量
+        let canvas, ctx;
+        let fruits = [];
+        let currentFruit = null;
+        let nextFruit = null;
+        let score = 0;
+        let gameOver = false;
+        let customImage = null;
+        
+        // 水果等级和大小
+        const fruitLevels = [
+            { name: "葡萄", size: 30, score: 1, color: "#9c27b0" },
+            { name: "樱桃", size: 40, score: 3, color: "#e91e63" },
+            { name: "橙子", size: 50, score: 6, color: "#ff9800" },
+            { name: "柠檬", size: 60, score: 10, color: "#ffeb3b" },
+            { name: "猕猴桃", size: 70, score: 15, color: "#8bc34a" },
+            { name: "番茄", size: 80, score: 21, color: "#f44336" },
+            { name: "桃子", size: 90, score: 28, color: "#ff5722" },
+            { name: "菠萝", size: 100, score: 36, color: "#ffc107" },
+            { name: "椰子", size: 110, score: 45, color: "#795548" },
+            { name: "西瓜", size: 120, score: 55, color: "#4caf50" }
+        ];
+        
+        // 水果图片缓存
+        let fruitImages = {};
+        
+        // 初始化游戏
+        function init() {
+            // 显示微信提示
+            if (isWeChat) {
+                document.getElementById('wechatTip').classList.add('show');
+                document.getElementById('continueBtn').addEventListener('click', function() {
+                    document.getElementById('wechatTip').classList.remove('show');
+                });
+            }
+            
+            canvas = document.getElementById("gameCanvas");
+            ctx = canvas.getContext("2d");
+            
+            // 设置画布大小
+            resizeCanvas();
+            window.addEventListener("resize", resizeCanvas);
+            
+            // 加载默认水果图片
+            loadDefaultFruitImages();
+            
+            // 事件监听 - 使用指针事件统一处理触摸和鼠标
+            canvas.addEventListener("pointerdown", handlePointerDown);
+            canvas.addEventListener("pointermove", handlePointerMove);
+            canvas.addEventListener("pointerup", handlePointerUp);
+            
+            // 防止微信浏览器下拉刷新
+            document.addEventListener('touchmove', function(e) {
+                if (isDragging) {
+                    e.preventDefault();
+                }
+            }, { passive: false });
+            
+            document.getElementById("restartBtn").addEventListener("click", restartGame);
+            document.getElementById("customBtn").addEventListener("click", () => {
+                document.getElementById("customImage").click();
+            });
+            document.getElementById("customImage").addEventListener("change", handleCustomImage);
+            
+            // 开始游戏
+            restartGame();
+            
+            // 游戏循环
+            requestAnimationFrame(gameLoop);
+        }
+        
+        // 调整画布大小 - 微信优化版
+        function resizeCanvas() {
+            const container = document.getElementById('gameContainer');
+            const width = container.clientWidth;
+            const height = container.clientHeight;
+            
+            // 保持游戏比例
+            const gameRatio = CANVAS_WIDTH / CANVAS_HEIGHT;
+            const screenRatio = width / height;
+            
+            if (screenRatio > gameRatio) {
+                // 宽屏，以高度为准
+                canvas.style.width = (height * gameRatio) + 'px';
+                canvas.style.height = height + 'px';
+            } else {
+                // 高屏，以宽度为准
+                canvas.style.width = width + 'px';
+                canvas.style.height = (width / gameRatio) + 'px';
+            }
+            
+            // 实际渲染尺寸
+            const scale = parseFloat(canvas.style.width) / CANVAS_WIDTH;
+            canvas.width = CANVAS_WIDTH;
+            canvas.height = CANVAS_HEIGHT;
+            ctx.scale(scale, scale);
+        }
+        
+        // 加载默认水果图片 - 微信优化版
+        function loadDefaultFruitImages() {
+            fruitImages = {};
+            
+            // 创建圆形渐变作为默认水果图像
+            fruitLevels.forEach((fruit, index) => {
+                const size = fruit.size * 2;
+                const tempCanvas = document.createElement("canvas");
+                tempCanvas.width = size;
+                tempCanvas.height = size;
+                const tempCtx = tempCanvas.getContext("2d");
+                
+                // 微信中减少阴影等效果提升性能
+                const gradient = tempCtx.createRadialGradient(
+                    size/2, size/2, 0,
+                    size/2, size/2, fruit.size
+                );
+                
+                gradient.addColorStop(0, lightenColor(fruit.color, 30));
+                gradient.addColorStop(0.7, fruit.color);
+                gradient.addColorStop(1, darkenColor(fruit.color, 20));
+                
+                tempCtx.fillStyle = gradient;
+                tempCtx.beginPath();
+                tempCtx.arc(size/2, size/2, fruit.size, 0, Math.PI * 2);
+                tempCtx.fill();
+                
+                // 微信中简化高光效果
+                tempCtx.fillStyle = "rgba(255, 255, 255, 0.2)";
+                tempCtx.beginPath();
+                tempCtx.arc(size/2 - fruit.size/3, size/2 - fruit.size/3, fruit.size/4, 0, Math.PI * 2);
+                tempCtx.fill();
+                
+                // 微信中加大文字
+                tempCtx.fillStyle = "#fff";
+                tempCtx.font = `${Math.max(fruit.size/3, 12)}px Arial`;
+                tempCtx.textAlign = "center";
+                tempCtx.textBaseline = "middle";
+                tempCtx.fillText(fruit.name.charAt(0), size/2, size/2);
+                
+                fruitImages[index] = tempCanvas;
+            });
+        }
+        
+        // 颜色辅助函数
+        function lightenColor(color, percent) {
+            const num = parseInt(color.replace("#", ""), 16);
+            const amt = Math.round(2.55 * percent);
+            const R = (num >> 16) + amt;
+            const G = (num >> 8 & 0x00FF) + amt;
+            const B = (num & 0x0000FF) + amt;
+            return `#${(
+                0x1000000 +
+                (R < 255 ? (R < 1 ? 0 : R) : 255) * 0x10000 +
+                (G < 255 ? (G < 1 ? 0 : G) : 255) * 0x100 +
+                (B < 255 ? (B < 1 ? 0 : B) : 255)
+            ).toString(16).slice(1)}`;
+        }
+        
+        function darkenColor(color, percent) {
+            const num = parseInt(color.replace("#", ""), 16);
+            const amt = Math.round(2.55 * percent);
+            const R = (num >> 16) - amt;
+            const G = (num >> 8 & 0x00FF) - amt;
+            const B = (num & 0x0000FF) - amt;
+            return `#${(
+                0x1000000 +
+                (R > 0 ? (R < 255 ? R : 255) : 0) * 0x10000 +
+                (G > 0 ? (G < 255 ? G : 255) : 0) * 0x100 +
+                (B > 0 ? (B < 255 ? B : 255) : 0)
+            ).toString(16).slice(1)}`;
+        }
+        
+        // 重新开始游戏
+        function restartGame() {
+            fruits = [];
+            score = 0;
+            gameOver = false;
+            document.getElementById("score").textContent = "分数: 0";
+            
+            // 创建第一个水果
+            currentFruit = createFruit(0, CANVAS_WIDTH / 2, 50);
+            nextFruit = createFruit(Math.floor(Math.random() * 3), CANVAS_WIDTH - 60, 100);
+        }
+        
+        // 创建水果
+        function createFruit(level, x, y) {
+            return {
+                level: level,
+                x: x,
+                y: y,
+                vx: 0,
+                vy: 0,
+                radius: fruitLevels[level].size,
+                merged: false
+            };
+        }
+        
+        // 游戏主循环 - 微信优化版
+        let lastTime = 0;
+        const frameRate = 60;
+        const frameInterval = 1000 / frameRate;
+        
+        function gameLoop(timestamp) {
+            if (gameOver) return;
+            
+            // 控制帧率，节省微信中的性能
+            if (timestamp - lastTime < frameInterval) {
+                requestAnimationFrame(gameLoop);
+                return;
+            }
+            lastTime = timestamp;
+            
+            // 清空画布
+            ctx.clearRect(0, 0, canvas.width, canvas.height);
+            
+            // 绘制背景
+            ctx.fillStyle = "#8bc34a";
+            ctx.fillRect(0, 0, canvas.width, canvas.height);
+            
+            // 绘制地面
+            ctx.fillStyle = "#5d4037";
+            ctx.fillRect(0, canvas.height - 20, canvas.width, 20);
+            
+            // 更新和绘制水果
+            updateFruits();
+            drawFruits();
+            
+            // 绘制当前水果
+            if (currentFruit) {
+                drawFruit(currentFruit);
+            }
+            
+            // 绘制下一个水果预览
+            if (nextFruit) {
+                drawFruit(nextFruit);
+                ctx.fillStyle = "#fff";
+                ctx.font = "16px Arial";
+                ctx.fillText("下一个:", CANVAS_WIDTH - 100, 50);
+            }
+            
+            // 绘制游戏结束提示
+            if (checkGameOver()) {
+                gameOver = true;
+                ctx.fillStyle = "rgba(0, 0, 0, 0.7)";
+                ctx.fillRect(0, 0, canvas.width, canvas.height);
+                ctx.fillStyle = "#fff";
+                ctx.font = "30px Arial";
+                ctx.textAlign = "center";
+                ctx.fillText("游戏结束!", canvas.width / 2, canvas.height / 2 - 30);
+                ctx.fillText(`最终分数: ${score}`, canvas.width / 2, canvas.height / 2 + 20);
+                ctx.font = "20px Arial";
+                ctx.fillText("点击重新开始", canvas.width / 2, canvas.height / 2 + 60);
+                ctx.textAlign = "left";
+            }
+            
+            requestAnimationFrame(gameLoop);
+        }
+        
+        // 更新水果位置和状态 - 微信优化版
+        function updateFruits() {
+            // 微信中减少物理计算精度提升性能
+            const simplifiedPhysics = isWeChat && fruits.length > 10;
+            
+            for (let i = 0; i < fruits.length; i++) {
+                const fruit = fruits[i];
+                
+                // 应用重力
+                fruit.vy += GRAVITY * (simplifiedPhysics ? 1.2 : 1);
+                
+                // 应用摩擦力
+                fruit.vx *= FRICTION;
+                fruit.vy *= FRICTION;
+                
+                // 更新位置
+                fruit.x += fruit.vx;
+                fruit.y += fruit.vy;
+                
+                // 检测与地面的碰撞
+                if (fruit.y + fruit.radius > canvas.height - 20) {
+                    fruit.y = canvas.height - 20 - fruit.radius;
+                    fruit.vy = -fruit.vy * BOUNCE * (simplifiedPhysics ? 0.8 : 1);
+                    
+                    if (Math.abs(fruit.vy) < 1) {
+                        fruit.vy = 0;
+                    }
+                }
+                
+                // 检测与墙壁的碰撞
+                if (fruit.x - fruit.radius < 0) {
+                    fruit.x = fruit.radius;
+                    fruit.vx = -fruit.vx * BOUNCE;
+                }
+                if (fruit.x + fruit.radius > canvas.width) {
+                    fruit.x = canvas.width - fruit.radius;
+                    fruit.vx = -fruit.vx * BOUNCE;
+                }
+                
+                // 微信中减少碰撞检测频率提升性能
+                if (!simplifiedPhysics || i % 2 === 0 || fruits.length < 15) {
+                    for (let j = i + 1; j < fruits.length; j++) {
+                        const otherFruit = fruits[j];
+                        const dx = otherFruit.x - fruit.x;
+                        const dy = otherFruit.y - fruit.y;
+                        const distance = Math.sqrt(dx * dx + dy * dy);
+                        
+                        if (distance < fruit.radius + otherFruit.radius) {
+                            // 简化碰撞反应
+                            const angle = Math.atan2(dy, dx);
+                            const sin = Math.sin(angle);
+                            const cos = Math.cos(angle);
+                            
+                            const overlap = (fruit.radius + otherFruit.radius) - distance;
+                            const moveX = overlap * cos * 0.5;
+                            const moveY = overlap * sin * 0.5;
+                            
+                            fruit.x -= moveX;
+                            fruit.y -= moveY;
+                            otherFruit.x += moveX;
+                            otherFruit.y += moveY;
+                            
+                            // 检查是否可以合并
+                            if (!fruit.merged && !otherFruit.merged && 
+                                fruit.level === otherFruit.level && 
+                                fruit.level < fruitLevels.length - 1) {
+                                
+                                fruit.merged = true;
+                                otherFruit.merged = true;
+                                
+                                const newX = (fruit.x + otherFruit.x) / 2;
+                                const newY = (fruit.y + otherFruit.y) / 2;
+                                const newFruit = createFruit(fruit.level + 1, newX, newY);
+                                
+                                newFruit.vx = (fruit.vx + otherFruit.vx) / 2;
+                                newFruit.vy = (fruit.vy + otherFruit.vy) / 2 - 5;
+                                
+                                fruits.splice(j, 1);
+                                fruits.splice(i, 1);
+                                fruits.push(newFruit);
+                                
+                                score += fruitLevels[fruit.level].score;
+                                document.getElementById("score").textContent = `分数: ${score}`;
+                                
+                                i--;
+                                break;
+                            }
+                        }
+                    }
+                }
+            }
+            
+            fruits = fruits.filter(fruit => !fruit.merged);
+        }
+        
+        // 绘制所有水果
+        function drawFruits() {
+            // 微信中减少绘制调用提升性能
+            if (isWeChat && fruits.length > 15) {
+                for (let i = 0; i < fruits.length; i += 2) {
+                    drawFruit(fruits[i]);
+                }
+                for (let i = 1; i < fruits.length; i += 2) {
+                    drawFruit(fruits[i]);
+                }
+            } else {
+                fruits.forEach(fruit => {
+                    drawFruit(fruit);
+                });
+            }
+        }
+        
+        // 绘制单个水果 - 微信优化版
+        function drawFruit(fruit) {
+            const level = fruit.level;
+            const size = fruitLevels[level].size;
+            
+            if (customImage) {
+                ctx.save();
+                ctx.beginPath();
+                ctx.arc(fruit.x, fruit.y, size, 0, Math.PI * 2);
+                ctx.closePath();
+                ctx.clip();
+                
+                ctx.drawImage(
+                    customImage, 
+                    fruit.x - size, 
+                    fruit.y - size, 
+                    size * 2, 
+                    size * 2
+                );
+                
+                ctx.restore();
+            } else {
+                ctx.drawImage(
+                    fruitImages[level],
+                    fruit.x - size,
+                    fruit.y - size,
+                    size * 2,
+                    size * 2
+                );
+            }
+            
+            // 微信中简化阴影效果
+            if (!isWeChat || fruits.length < 20) {
+                ctx.fillStyle = "rgba(0, 0, 0, 0.2)";
+                ctx.beginPath();
+                ctx.ellipse(
+                    fruit.x, 
+                    canvas.height - 15, 
+                    size * 0.8, 
+                    size * 0.2, 
+                    0, 0, Math.PI * 2
+                );
+                ctx.fill();
+            }
+        }
+        
+        // 检查游戏是否结束
+        function checkGameOver() {
+            // 微信中降低游戏难度
+            const limit = isWeChat ? 80 : 100;
+            
+            for (const fruit of fruits) {
+                if (fruit.y - fruit.radius < limit) {
+                    return true;
+                }
+            }
+            return false;
+        }
+        
+        // 指针事件处理 (统一处理触摸和鼠标)
+        let isDragging = false;
+        let startX = 0;
+        
+        function handlePointerDown(e) {
+            if (gameOver) {
+                restartGame();
+                return;
+            }
+            
+            e.preventDefault();
+            const rect = canvas.getBoundingClientRect();
+            const scale = canvas.width / rect.width;
+            
+            startX = (e.clientX - rect.left) * scale;
+            const y = (e.clientY - rect.top) * scale;
+            
+            if (currentFruit && y < 100) {
+                isDragging = true;
+            }
+        }
+        
+        function handlePointerMove(e) {
+            if (!isDragging || !currentFruit) return;
+            
+            e.preventDefault();
+            const rect = canvas.getBoundingClientRect();
+            const scale = canvas.width / rect.width;
+            let x = (e.clientX - rect.left) * scale;
+            
+            // 平滑移动
+            currentFruit.x = x;
+            
+            // 限制移动范围
+            currentFruit.x = Math.max(currentFruit.radius, Math.min(x, canvas.width - currentFruit.radius));
+        }
+        
+        function handlePointerUp(e) {
+            if (!isDragging || !currentFruit) {
+                if (gameOver) restartGame();
+                return;
+            }
+            
+            e.preventDefault();
+            
+            // 放下水果
+            fruits.push(currentFruit);
+            
+            // 创建新水果
+            currentFruit = nextFruit;
+            nextFruit = createFruit(Math.floor(Math.random() * 3), CANVAS_WIDTH - 60, 100);
+            
+            isDragging = false;
+        }
+        
+        // 处理自定义图片
+        function handleCustomImage(e) {
+            const file = e.target.files[0];
+            if (!file) return;
+            
+            const reader = new FileReader();
+            reader.onload = function(event) {
+                const img = new Image();
+                img.onload = function() {
+                    customImage = img;
+                };
+                img.src = event.target.result;
+            };
+            reader.readAsDataURL(file);
+        }
+        
+        // 启动游戏
+        window.onload = init;
+    </script>
+</body>
+</html>
